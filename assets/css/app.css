@@ -404,7 +404,7 @@ select, input[type="number"] {
 .star-burst > span, .star-burst { font-size:1.9rem; }
 .star-burst { background:none; text-shadow:none; animation:none; }
 .star-burst img { width:36px; height:36px; object-fit:contain; }
-.star-burst span { display:inline-flex; align-items:center; gap:4px; border-radius:999px;
+.star-burst-pill { display:inline-flex; align-items:center; gap:4px; border-radius:999px;
   background:rgb(255 255 255/.9); padding:6px 16px; box-shadow:0 10px 24px rgb(0 0 0/.2);
   color:var(--accent2); font-weight:900; animation:pop .7s ease both; }
 .bubble-row { position:relative; display:flex; align-items:flex-end; gap:8px; width:100%; max-width:448px; padding-bottom:4px; }

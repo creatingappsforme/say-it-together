@@ -723,7 +723,7 @@ function renderPlay() {
       ${sparkles(5)}
       <div class="card-pic-wrap" style="transform:translateX(${playUi.dragX * 0.35}px) rotate(${playUi.dragX * 0.02}deg)">
         <img class="card-pic" src="assets/images/common/${sentence.pic}" alt="${esc(sentence.target)}">
-        ${playUi.burst ? `<span class="star-burst"><img src="assets/images/common/star-coin.webp" alt=""><span>+2</span></span>` : ""}
+        ${playUi.burst ? `<span class="star-burst"><span class="star-burst-pill"><img src="assets/images/common/star-coin.webp" alt=""><span>+2</span></span></span>` : ""}
       </div>
       <div class="bubble-row">
         <img class="guide-img" src="${g.img}" alt="${esc(g.name)}">
