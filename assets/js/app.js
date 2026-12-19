@@ -43,19 +43,25 @@ const isZeroProgress = () =>
   state.review.length === 0 && state.scheduledBlock === null;
 
 // ------------------------------------------------------------------ speech
-/* Playback strategy ported from the original app (speech.ts), which
-   fixed "no sound at all" on a real iPhone:
-   - Primary: fresh DOM-attached (not display:none) audio element
-     playing a Blob URL built from bytes we fetched ourselves.
-     Media-element playback stays audible with the silent switch on,
-     and a Blob URL sidesteps WKWebView file-URL failures (MIME /
-     byte-range) that make play() reject.
-   - Fallback: WebAudio decoded buffer (can be muted by the silent
-     switch, so only when the element path fails).
-   - unlockAudio() inside the Play tap primes iOS so the guided
-     stem that fires on a timer (sentence 2) is allowed to play.
+/* Playback strategy based on the original app (speech.ts), hardened
+   for iPhone Safari (the shared version runs in Safari, not the
+   original's WKWebView):
+   - ONE reusable DOM-attached (not display:none) audio element,
+     unlocked by playing a silent clip inside a tap. Safari blocks
+     timer-fired play() on a brand-new element even after a tap, but
+     an element that already played inside a gesture may play again
+     later (sentence 2 stem fires on a timer). The original used a
+     fresh element per tap because reusing one dropped playback in
+     WKWebView; here src swaps are guarded (pause + load + one
+     AbortError retry) instead.
+   - Clips play from Blob URLs built from bytes we fetched ourselves
+     (preloaded at session start), sidestepping file-URL MIME /
+     byte-range failures that make play() reject.
+   - Fallback: WebAudio decoded buffer (context resumed in the tap;
+     can be muted by the silent switch, so only when the element
+     path fails). Speech synthesis is last resort.
    - A superseded request resolves true; only genuine failure of
-     every path resolves false. Speech synthesis is last resort. */
+     every path resolves false, so manual buttons can show a notice. */
 const SILENT_WAV =
   "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 const clipCache = new Map();    // url -> {bytes, blobUrl, buffer}
@@ -63,6 +69,8 @@ const clipLoading = new Map();  // url -> Promise<clip>
 let audioCtx = null;
 let speechToken = 0;
 let stopCurrent = null;
+let sharedEl = null;      // the one unlocked media element
+let audioUnlocked = false;
 
 function ensureContext() {
   try {
@@ -109,38 +117,62 @@ function loadClip(url) {
   promise.catch(() => clipLoading.delete(url));
   return promise;
 }
+function getSharedEl() {
+  if (!sharedEl) {
+    sharedEl = document.createElement("audio");
+    sharedEl.preload = "auto";
+    sharedEl.setAttribute("playsinline", "");
+    sharedEl.playsInline = true;
+    sharedEl.setAttribute("aria-hidden", "true");
+    sharedEl.style.cssText =
+      "position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;";
+    sharedEl.muted = false;
+    sharedEl.volume = 1;
+    document.body.appendChild(sharedEl);
+  }
+  return sharedEl;
+}
 function playOnElement(src, token, rate) {
   return new Promise((resolve) => {
-    const el = document.createElement("audio");
-    el.preload = "auto";
-    el.setAttribute("playsinline", "");
-    el.playsInline = true;
-    el.setAttribute("aria-hidden", "true");
-    el.style.cssText =
-      "position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;";
-    el.muted = false;
-    el.volume = 1;
-    el.src = src;
+    const el = getSharedEl();
     const applyRate = () => {
       el.playbackRate = rate;
       el.preservesPitch = true;
       el.webkitPreservesPitch = true;
     };
-    applyRate();
-    el.addEventListener("loadedmetadata", applyRate);
-    document.body.appendChild(el);
     let settled = false;
-    const done = (ok) => {
-      if (!settled) { settled = true; resolve(ok); }
-      el.remove();
+    const cleanup = () => {
+      el.removeEventListener("ended", onEnded);
+      el.removeEventListener("error", onError);
+      el.removeEventListener("loadedmetadata", applyRate);
     };
-    el.addEventListener("ended", () => done(true));
-    el.addEventListener("error", () => done(token !== speechToken));
+    const done = (ok) => {
+      cleanup();
+      if (!settled) { settled = true; resolve(ok); }
+    };
+    const onEnded = () => done(true);
+    const onError = () => done(token !== speechToken);
+    el.addEventListener("ended", onEnded);
+    el.addEventListener("error", onError);
+    el.addEventListener("loadedmetadata", applyRate);
     stopCurrent = () => { try { el.pause(); } catch (e) {} done(true); };
-    el.play().then(() => {
-      if (token !== speechToken) { try { el.pause(); } catch (e) {} done(true); return; }
-      if (!settled) { settled = true; resolve(true); }
-    }, () => done(token !== speechToken));
+    const attempt = (retriesLeft) => {
+      try { el.pause(); } catch (e) {}
+      el.src = src;
+      applyRate();
+      el.load();
+      el.play().then(() => {
+        if (token !== speechToken) { try { el.pause(); } catch (e) {} done(true); return; }
+        audioUnlocked = true;
+        if (!settled) { settled = true; resolve(true); }
+      }, (err) => {
+        // Swapping src can abort a pending play(); retry once.
+        if (retriesLeft > 0 && token === speechToken &&
+            err && err.name === "AbortError") { attempt(retriesLeft - 1); return; }
+        done(token !== speechToken);
+      });
+    };
+    attempt(1);
   });
 }
 function playBuffer(data, token, rate) {
@@ -167,17 +199,19 @@ function playBuffer(data, token, rate) {
     return start();
   });
 }
-/* Prime audio inside a user gesture (Play / session-start tap). */
+/* Prime audio inside a user gesture: resume the AudioContext and
+   play a silent clip on the shared element so timer-fired auto-audio
+   (sentence 2 stem) is allowed later. Safe to call on every tap. */
 function unlockAudio() {
   ensureContext();
-  const el = document.createElement("audio");
-  el.setAttribute("playsinline", "");
-  el.setAttribute("aria-hidden", "true");
-  el.style.cssText =
-    "position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;";
+  if (audioUnlocked) return;
+  const el = getSharedEl();
+  if (!el.paused && el.src && !el.src.startsWith("data:")) return;
   el.src = SILENT_WAV;
-  document.body.appendChild(el);
-  el.play().then(() => { el.pause(); el.remove(); }).catch(() => el.remove());
+  el.play().then(() => {
+    audioUnlocked = true;
+    el.pause();
+  }).catch(() => { /* next tap retries */ });
 }
 /* Download clips about to be needed so timer-fired auto-audio can
    start Blob playback immediately. Celebration lines ride along. */
@@ -303,6 +337,7 @@ let screen = state.theme ? "home" : "choose";
 let session = null;   // {queue:[{sentence,mode}], pos, starsEarned, unlockedBlock, replayBlock}
 let playUi = null;    // per-card UI state
 let modal = null;     // {html} overlay
+let showAllCollection = false;  // shelf folding, like the original app
 
 function render() {
   app.dataset.theme = theme();
@@ -361,30 +396,54 @@ function renderHome() {
       </div>
     </div>
 
-    <section class="shelf" aria-label="${esc(col.label)}">
+    ${(() => {
+      /* Shelf folding, same as the original app: rows of 6; rows with
+         no arrived member stay hidden until "Show all" is tapped. */
+      const rows = [];
+      for (let i = 0; i < col.items.length; i += 6) rows.push(col.items.slice(i, i + 6));
+      const hasHiddenRows = rows.some((row) => !row.some((c) => unlocked.has(c.index)));
+      const noun = theme() === "boys" ? "vehicles" : "friends";
+      return `<section class="shelf" aria-label="${esc(col.label)}">
       <div class="shelf-head"><h2>${esc(col.label)}</h2>
         <span class="count">${unlocked.size} / ${col.items.length}</span></div>
-      <div class="grid">
-        ${col.items.map((c) => {
+      ${rows.map((row) => {
+        const hasArrived = row.some((c) => unlocked.has(c.index));
+        if (!showAllCollection && !hasArrived) return "";
+        return `<div class="grid">${row.map((c) => {
           const has = unlocked.has(c.index);
           return `<button type="button" class="cell ${has ? "" : "locked"}"
             data-action="big-collection" data-index="${c.index}"
-            aria-label="${has ? esc(c.name) : "Not yet"}">
+            aria-label="${has ? esc(c.name) : theme() === "boys" ? "Vehicle to come" : "Friend to come"}">
             <img loading="lazy" src="${col.dir}${c.img}" alt=""></button>`;
-        }).join("")}
-      </div>
-    </section>
+        }).join("")}</div>`;
+      }).join("")}
+      ${hasHiddenRows ? `<div class="shelf-toggle-row">
+        <button type="button" class="shelf-toggle" data-action="toggle-shelf"
+          aria-expanded="${showAllCollection}"
+          aria-label="${showAllCollection ? `Hide ${noun} to come` : `Show all ${noun}`}">
+          ${showAllCollection ? "Hide" : "Show all"}
+          <span class="chev ${showAllCollection ? "up" : ""}" aria-hidden="true">▾</span>
+        </button></div>` : ""}
+    </section>`;
+    })()}
 
-    <section class="shelf" aria-label="${theme() === "boys" ? "Tasty Japan" : "Treasures"}">
+    ${(() => {
+      /* Treasures shelf, same as the original: owned items in rows of
+         6, empty slots shown as "?", no name labels. */
+      const slots = Math.max(6, Math.ceil(owned.length / 6) * 6);
+      return `<section class="shelf" aria-label="${theme() === "boys" ? "Tasty Japan" : "Treasures"}">
       <div class="shelf-head"><h2>${theme() === "boys" ? "Tasty Japan" : "Treasures"}</h2>
         <span class="count">${owned.length} / ${allItems().length}</span></div>
-      ${owned.length ? `<div class="grid">${owned.map((i) => `
-        <button type="button" class="cell" data-action="big-item" data-id="${i.id}"
-          aria-label="${esc(i.name)}">
-          <img loading="lazy" src="${itemDir()}${i.img}" alt="">
-          <div class="name">${esc(i.name)}</div></button>`).join("")}</div>`
-      : `<p class="empty-note">Collect stars and get ${theme() === "boys" ? "yummy food" : "treasures"} at the shop!</p>`}
-    </section>
+      <div class="grid">${Array.from({ length: slots }, (_, i) => {
+        const item = owned[i];
+        if (!item) return `<div class="cell empty-slot" aria-hidden="true">?</div>`;
+        return `<button type="button" class="cell" data-action="big-item" data-id="${item.id}"
+          aria-label="${esc(item.name)}">
+          <img loading="lazy" src="${itemDir()}${item.img}" alt=""></button>`;
+      }).join("")}</div>
+      ${owned.length === 0 ? `<p class="empty-note">Collect stars and get ${theme() === "boys" ? "yummy food" : "treasures"} at the shop!</p>` : ""}
+    </section>`;
+    })()}
 
     ${allDone ? `<section class="shelf" aria-label="Play again">
       <div class="shelf-head"><h2>Play again</h2></div>
@@ -459,9 +518,9 @@ function startSession(replayBlock) {
     }
   }
   if (!queue.length) { notice("Nothing to play right now."); return; }
+  stopSpeaking();
   unlockAudio();
   preloadClips(queue.flatMap((item) => [item.sentence.text, item.sentence.prompt]));
-  stopSpeaking();
   session = { queue, pos: 0, starsEarned: 0, unlockedBlock: null, replayBlock: sessionReplay };
   screen = "play";
   newCard();
@@ -789,7 +848,10 @@ document.addEventListener("click", (e) => {
   else if (action === "play" || action === "next") startSession(null);
   else if (action === "replay") startSession(Number(btn.dataset.block));
   else if (action === "exit-play") { stopSpeaking(); screen = "home"; render(); }
-  else if (action === "guide") {
+  else if (action === "toggle-shelf") {
+    showAllCollection = !showAllCollection;
+    render();
+  } else if (action === "guide") {
     speak(theme() === "boys" ? "All aboard!" : "Hello! Let's talk!");
   } else if (action === "big-collection") {
     const col = collection();
@@ -911,5 +973,11 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowRight") judge("ok");
   if (e.key === "ArrowLeft") judge("ng");
 });
+
+document.addEventListener("pointerdown", () => {
+  if (!audioUnlocked) unlockAudio();
+  else ensureContext();
+}, { capture: true });
+preloadClips(["Hello! Let's talk!", "All aboard!"]);
 
 render();
