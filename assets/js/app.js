@@ -43,31 +43,187 @@ const isZeroProgress = () =>
   state.review.length === 0 && state.scheduledBlock === null;
 
 // ------------------------------------------------------------------ speech
-let currentAudio = null;
+/* Playback strategy ported from the original app (speech.ts), which
+   fixed "no sound at all" on a real iPhone:
+   - Primary: fresh DOM-attached (not display:none) audio element
+     playing a Blob URL built from bytes we fetched ourselves.
+     Media-element playback stays audible with the silent switch on,
+     and a Blob URL sidesteps WKWebView file-URL failures (MIME /
+     byte-range) that make play() reject.
+   - Fallback: WebAudio decoded buffer (can be muted by the silent
+     switch, so only when the element path fails).
+   - unlockAudio() inside the Play tap primes iOS so the guided
+     stem that fires on a timer (sentence 2) is allowed to play.
+   - A superseded request resolves true; only genuine failure of
+     every path resolves false. Speech synthesis is last resort. */
+const SILENT_WAV =
+  "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+const clipCache = new Map();    // url -> {bytes, blobUrl, buffer}
+const clipLoading = new Map();  // url -> Promise<clip>
+let audioCtx = null;
 let speechToken = 0;
+let stopCurrent = null;
+
+function ensureContext() {
+  try {
+    if (!audioCtx) {
+      const Ctor = window.AudioContext || window.webkitAudioContext;
+      if (!Ctor) return null;
+      audioCtx = new Ctor();
+    }
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    return audioCtx;
+  } catch (e) { return null; }
+}
+function decodeClip(data) {
+  if (data.buffer) return Promise.resolve(data.buffer);
+  const ctx = ensureContext();
+  if (!ctx) return Promise.resolve(null);
+  // decodeAudioData detaches its input; pass a copy.
+  return ctx.decodeAudioData(data.bytes.slice(0))
+    .then((buf) => { data.buffer = buf; return buf; })
+    .catch(() => null);
+}
+function loadClip(url) {
+  const cached = clipCache.get(url);
+  if (cached) return Promise.resolve(cached);
+  const pending = clipLoading.get(url);
+  if (pending) return pending;
+  const promise = fetch(url).then((res) => {
+    if (!res.ok) throw new Error("clip fetch " + res.status);
+    const type = res.headers.get("content-type") || "";
+    if (type.includes("text/html")) throw new Error("clip fetch returned a page");
+    return res.arrayBuffer();
+  }).then((bytes) => {
+    if (bytes.byteLength < 512) throw new Error("clip too small");
+    const data = {
+      bytes,
+      blobUrl: URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" })),
+      buffer: null,
+    };
+    clipCache.set(url, data);
+    if (audioCtx) decodeClip(data);
+    return data;
+  });
+  clipLoading.set(url, promise);
+  promise.catch(() => clipLoading.delete(url));
+  return promise;
+}
+function playOnElement(src, token, rate) {
+  return new Promise((resolve) => {
+    const el = document.createElement("audio");
+    el.preload = "auto";
+    el.setAttribute("playsinline", "");
+    el.playsInline = true;
+    el.setAttribute("aria-hidden", "true");
+    el.style.cssText =
+      "position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;";
+    el.muted = false;
+    el.volume = 1;
+    el.src = src;
+    const applyRate = () => {
+      el.playbackRate = rate;
+      el.preservesPitch = true;
+      el.webkitPreservesPitch = true;
+    };
+    applyRate();
+    el.addEventListener("loadedmetadata", applyRate);
+    document.body.appendChild(el);
+    let settled = false;
+    const done = (ok) => {
+      if (!settled) { settled = true; resolve(ok); }
+      el.remove();
+    };
+    el.addEventListener("ended", () => done(true));
+    el.addEventListener("error", () => done(token !== speechToken));
+    stopCurrent = () => { try { el.pause(); } catch (e) {} done(true); };
+    el.play().then(() => {
+      if (token !== speechToken) { try { el.pause(); } catch (e) {} done(true); return; }
+      if (!settled) { settled = true; resolve(true); }
+    }, () => done(token !== speechToken));
+  });
+}
+function playBuffer(data, token, rate) {
+  const ctx = ensureContext();
+  if (!ctx) return Promise.resolve(token !== speechToken);
+  return decodeClip(data).then((buffer) => {
+    if (!buffer || token !== speechToken) return true;
+    const start = () => {
+      if (token !== speechToken) return true;
+      try {
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.playbackRate.value = rate;
+        const gain = ctx.createGain();
+        gain.gain.value = 1;
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        stopCurrent = () => { try { source.stop(); } catch (e) {} };
+        source.start(0);
+        return true;
+      } catch (e) { return token !== speechToken; }
+    };
+    if (ctx.state === "suspended") return ctx.resume().then(start, start);
+    return start();
+  });
+}
+/* Prime audio inside a user gesture (Play / session-start tap). */
+function unlockAudio() {
+  ensureContext();
+  const el = document.createElement("audio");
+  el.setAttribute("playsinline", "");
+  el.setAttribute("aria-hidden", "true");
+  el.style.cssText =
+    "position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;";
+  el.src = SILENT_WAV;
+  document.body.appendChild(el);
+  el.play().then(() => { el.pause(); el.remove(); }).catch(() => el.remove());
+}
+/* Download clips about to be needed so timer-fired auto-audio can
+   start Blob playback immediately. Celebration lines ride along. */
+function preloadClips(texts) {
+  ensureContext();
+  const all = texts.concat(["Great job!", "Wow! A new friend!", "Wow! A new vehicle!"]);
+  all.forEach((text) => {
+    const file = DATA.audio[text];
+    if (file) loadClip("assets/audio/" + file).catch(() => {});
+  });
+}
 function stopSpeaking() {
   speechToken++;
-  if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+  if (stopCurrent) { stopCurrent(); stopCurrent = null; }
   if (window.speechSynthesis) speechSynthesis.cancel();
 }
-/* Play the pre-recorded clip for a text; speech synthesis is only a
-   fallback if a clip fails to load. */
+/* Play the pre-recorded clip for a text. Resolves true when playback
+   started (or was superseded); false only when every path failed. */
 function speak(text) {
-  stopSpeaking();
-  const token = speechToken;
+  const token = ++speechToken;
+  if (stopCurrent) { stopCurrent(); stopCurrent = null; }
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  ensureContext();
+  const rate = Math.max(0.5, Math.min(1.5, state.speechRatePercent / 100));
   const file = DATA.audio[text];
-  const rate = state.speechRatePercent / 100;
-  if (file) {
-    const el = new Audio("assets/audio/" + file);
-    el.playbackRate = rate;
-    if ("preservesPitch" in el) el.preservesPitch = true;
-    currentAudio = el;
-    return el.play().then(() => true).catch(() => {
-      if (token !== speechToken) return true;
-      return speakSynth(text, rate);
+  if (!file) return speakSynth(text, rate);
+  const url = "assets/audio/" + file;
+  const cached = clipCache.get(url);
+  if (cached) {
+    return playOnElement(cached.blobUrl, token, rate).then((ok) => {
+      if (ok || token !== speechToken) return true;
+      return playBuffer(cached, token, rate);
     });
   }
-  return speakSynth(text, rate);
+  // Not preloaded: try the file URL now while bytes download.
+  const loading = loadClip(url).catch(() => null);
+  return playOnElement(url, token, rate).then((ok) => {
+    if (ok || token !== speechToken) return true;
+    return loading.then((data) => {
+      if (!data) return token !== speechToken ? true : speakSynth(text, rate);
+      return playOnElement(data.blobUrl, token, rate).then((ok2) => {
+        if (ok2 || token !== speechToken) return true;
+        return playBuffer(data, token, rate);
+      });
+    });
+  });
 }
 function speakSynth(text, rate) {
   return new Promise((resolve) => {
@@ -303,6 +459,8 @@ function startSession(replayBlock) {
     }
   }
   if (!queue.length) { notice("Nothing to play right now."); return; }
+  unlockAudio();
+  preloadClips(queue.flatMap((item) => [item.sentence.text, item.sentence.prompt]));
   stopSpeaking();
   session = { queue, pos: 0, starsEarned: 0, unlockedBlock: null, replayBlock: sessionReplay };
   screen = "play";
@@ -620,13 +778,14 @@ document.addEventListener("click", (e) => {
   if (!btn || btn.disabled) return;
   const action = btn.dataset.action;
   if (action === "choose" || action === "theme") {
+    unlockAudio();
     state.theme = btn.dataset.themeButton;
     save();
     if (screen === "choose") screen = "home";
     render();
   } else if (action === "home") { stopSpeaking(); screen = "home"; render(); }
   else if (action === "shop") { stopSpeaking(); screen = "shop"; render(); }
-  else if (action === "parent") { stopSpeaking(); screen = "parent"; render(); }
+  else if (action === "parent") { stopSpeaking(); preloadClips(["I see a cat."]); screen = "parent"; render(); }
   else if (action === "play" || action === "next") startSession(null);
   else if (action === "replay") startSession(Number(btn.dataset.block));
   else if (action === "exit-play") { stopSpeaking(); screen = "home"; render(); }
