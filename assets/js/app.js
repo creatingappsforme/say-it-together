@@ -214,8 +214,7 @@ function renderHome() {
           return `<button type="button" class="cell ${has ? "" : "locked"}"
             data-action="big-collection" data-index="${c.index}"
             aria-label="${has ? esc(c.name) : "Not yet"}">
-            <img loading="lazy" src="${col.dir}${c.img}" alt="">
-            <div class="name">${has ? esc(c.name) : "???"}</div></button>`;
+            <img loading="lazy" src="${col.dir}${c.img}" alt=""></button>`;
         }).join("")}
       </div>
     </section>
@@ -642,7 +641,7 @@ document.addEventListener("click", (e) => {
          <h2>${esc(c.name)}</h2>
          <div class="btns"><button type="button" class="pill-btn" data-action="modal-close">OK!</button></div>`
       : `<img class="big" src="${col.dir}${c.img}" alt="" style="filter:brightness(0);opacity:.25">
-         <h2>???</h2><p class="muted" style="font-weight:800">Finish Block ${c.index} to meet ${theme() === "boys" ? "this vehicle" : "this friend"}!</p>
+         <h2>${theme() === "boys" ? "What is next?" : "Who is next?"}</h2><p class="muted" style="font-weight:800">Finish Block ${c.index} to meet ${theme() === "boys" ? "this vehicle" : "this friend"}!</p>
          <div class="btns"><button type="button" class="pill-btn" data-action="modal-close">OK!</button></div>`;
     render();
   } else if (action === "big-item") {
