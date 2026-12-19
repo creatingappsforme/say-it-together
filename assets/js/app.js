@@ -957,6 +957,59 @@ function renderParent() {
       <p class="parent-sub">Progress, weak sentences, voice speed, and the next block.</p></div>
     </header>
 
+    <details class="panel guide-panel">
+      <summary><h2>使い方（親向け）</h2></summary>
+      <div class="guide-body" lang="ja">
+        <h3>■ これは何？</h3>
+        <p>絵を見て、英語の文を声に出して言う親子向けのゲームです。全部で288文（8文×36ブロック）あります。画面は全部英語ですが、操作はシンプルです。</p>
+        <h3>■ 最初に</h3>
+        <p>for girls / for boys を選んでください。英語の文はどちらも同じで、集めるものが違います（girlsは仲間と宝物、boysは乗り物と日本の食べ物）。進捗は共通なので、あとから切り替えても大丈夫です。</p>
+        <figure class="guide-figs">
+          <span><img src="./assets/images/guide/home-girls.webp" alt="for girls ホーム画面" loading="lazy"><figcaption>for girls ホーム</figcaption></span>
+          <span><img src="./assets/images/guide/home-boys.webp" alt="for boys ホーム画面" loading="lazy"><figcaption>for boys ホーム</figcaption></span>
+        </figure>
+        <h3>■ 遊び方</h3>
+        <ol>
+          <li>Playを押すと、絵と文が出ます。</li>
+          <li>1文目は全文の音声が流れます。まねして言ってみてください。</li>
+          <li>2文目は文の頭だけ音声が流れます。続きを自分で言ってみてください。</li>
+          <li>3文目からは音声なしです。絵を見て自分で言ってみてください。</li>
+          <li>言えたかどうかは親が判定します。画面を右にスワイプでOK、左にスワイプでNGです。</li>
+          <li>NGだった文は、次に遊ぶとき最初にもう一度出てきます。</li>
+        </ol>
+        <figure class="guide-fig"><img src="./assets/images/guide/play.webp" alt="プレイ画面" loading="lazy"><figcaption>プレイ画面。絵を見て文を言います</figcaption></figure>
+        <h3>■ 困ったときのボタン</h3>
+        <ul>
+          <li>スピーカー（Listen）：文の頭の音声をもう一度聞けます。</li>
+          <li>Hear it!：答えの全文を聞けます。文も全部表示されます。</li>
+          <li>電球（Hint）：空欄の最初の文字が出ます。</li>
+        </ul>
+        <h3>■ ごほうび</h3>
+        <ul>
+          <li>1文言うごとに星が2つもらえます。</li>
+          <li>星はShopでアイテムと交換できます。</li>
+          <li>8文終わるごとに、新しい仲間（girls）／乗り物（boys）が増えます。</li>
+        </ul>
+        <figure class="guide-figs">
+          <span><img src="./assets/images/guide/shop.webp" alt="Shop画面" loading="lazy"><figcaption>Shopで星と交換</figcaption></span>
+          <span><img src="./assets/images/guide/celebrate.webp" alt="新しい仲間が増えた画面" loading="lazy"><figcaption>8文終わると仲間が増えます</figcaption></span>
+        </figure>
+        <h3>■ 親向け画面（For Parents）</h3>
+        <ul>
+          <li>進捗の確認、苦手な文の一覧</li>
+          <li>音声の速さの調整</li>
+          <li>次に遊ぶブロックの予約</li>
+          <li>進捗のリセット</li>
+          <li>開始ブロックの設定（進捗がゼロのときだけ。履歴が消えたときに途中から再開できます）</li>
+        </ul>
+        <h3>■ 注意</h3>
+        <ul>
+          <li>進捗はその端末のブラウザの中だけに保存されます。ブラウザのデータを消すと進捗も消えます。</li>
+          <li>音が出ないときは、端末の消音スイッチと音量を確認してください。</li>
+        </ul>
+      </div>
+    </details>
+
     <section class="panel" aria-label="Overall progress">
       <div class="panel-head"><h2>Overall Progress</h2>
         <span class="progress-pct">${progressPercent.toFixed(1)}%</span></div>

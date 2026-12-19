@@ -588,3 +588,18 @@ select, input[type="number"] {
 .bubble { font-size:1.125rem; line-height:1.2; padding:8px 16px; margin-top:12px; }
 .guide-btn { width:96px; height:96px; }
 .next-sil { width:48px; height:48px; }
+
+.guide-panel summary { cursor:pointer; list-style:none; display:flex; align-items:center; justify-content:space-between; }
+.guide-panel summary::-webkit-details-marker { display:none; }
+.guide-panel summary::after { content:"＋"; font-size:1.2rem; font-weight:800; color:var(--soft); }
+.guide-panel[open] summary::after { content:"－"; }
+.guide-panel summary h2 { margin:0; }
+.guide-body { margin-top:10px; font-size:.94rem; line-height:1.6; }
+.guide-body h3 { margin:18px 0 6px; font-size:1rem; }
+.guide-body p { margin:0 0 8px; }
+.guide-body ol,.guide-body ul { margin:0 0 8px; padding-left:1.4em; }
+.guide-body li { margin-bottom:4px; }
+.guide-fig { margin:10px auto; max-width:260px; text-align:center; }
+.guide-figs { margin:10px 0; display:grid; grid-template-columns:1fr 1fr; gap:10px; text-align:center; }
+.guide-body img { max-width:100%; height:auto; border-radius:16px; box-shadow:0 2px 8px rgb(0 0 0/.12); }
+.guide-body figcaption { margin-top:4px; font-size:.8rem; font-weight:700; color:var(--soft2); }
